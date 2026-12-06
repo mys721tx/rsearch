@@ -1,0 +1,51 @@
+# pre-commit install sets up all three hooks. Before each commit the file
+# checks fix line endings and catch broken links, names, and config files.
+# cargo fmt checks the Rust code. Black formats the gitlint rules and ruff
+# lints them. gitlint checks each commit message. Clippy runs before a push
+# and not before a commit. A tests commit does not build until its code
+# lands. No hook runs the tests for the same reason.
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# A hook without stages of its own runs only before a commit.
+default_stages: [pre-commit]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: mixed-line-ending
+      - id: end-of-file-fixer
+      - id: fix-byte-order-marker
+      - id: destroyed-symlinks
+      - id: check-symlinks
+      - id: check-merge-conflict
+      - id: check-illegal-windows-names
+      - id: check-case-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets
+        language: system
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-push]
+  - repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 26.10.1
+    hooks:
+      - id: black
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+  - repo: https://github.com/jorisroovers/gitlint
+    rev: v0.19.1
+    hooks:
+      - id: gitlint
