@@ -10,17 +10,12 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use clap::{Arg, ArgAction, Command};
 
 use rsearch::dust::{Style, dust, hard_mask_lowercase};
-use rsearch::fastx::{Format, Reader, Record};
-use rsearch::label::checked_abundance;
+use rsearch::fastx::{Chunk, Format, Reader};
 use rsearch::threads::{Workers, threads, threads_args};
 use rsearch::writer::Writer;
 
 /// The records a worker masks at once.
 const CHUNK: usize = 1000;
-
-/// A chunk of records (header, sequence, scores), and the error that ends
-/// the input after them, if any.
-type Chunk = (Vec<(String, Vec<u8>, Vec<u8>)>, Option<String>);
 
 /// prints a warning, which may hold bytes that are not UTF-8.
 fn warn(message: &[u8]) {
@@ -133,45 +128,19 @@ fn main() {
     let as_fasta = format == Some(Format::Fasta);
     let mut out = BufWriter::new(fout);
 
-    // the records in chunks, up to an error; nothing is read after it
-    let mut failed = false;
-    let next = || -> Option<Chunk> {
-        if failed {
-            return None;
-        }
-        let mut records = Vec::with_capacity(CHUNK);
-        let mut record = Record::new();
-        while records.len() < CHUNK {
-            if let Err(e) = reader.read(&mut record) {
-                failed = true;
-                return Some((records, Some(e.to_string())));
-            }
-            if record.is_empty() {
-                failed = true;
-                break;
-            }
-            let header = record.header();
-            // vsearch reads, and checks, every abundance
-            if let Err(e) = checked_abundance(header) {
-                failed = true;
-                return Some((records, Some(format!("{e} in read {header}"))));
-            }
-            records.push((
-                header.to_string(),
-                record.seq().to_vec(),
-                record.qual().to_vec(),
-            ));
-        }
-        (!records.is_empty()).then_some((records, None))
-    };
-    // each chunk masked and written out by a worker, as bytes
-    let mask = |_: &mut (), (records, error): Chunk| -> (Vec<u8>, Option<String>) {
+    // the records in chunks, up to an error; nothing is read after it.
+    // vsearch reads, and checks, every abundance
+    let mut records = reader.with_abundance();
+    // each chunk masked, in a worker's own buffer, and written out as bytes
+    let mask = |seq: &mut Vec<u8>, Chunk { records, error }: Chunk| -> (Vec<u8>, Option<String>) {
         let mut bytes = Vec::new();
         let mut writer = Writer::new(&mut bytes, as_fasta, 0);
-        for (header, mut seq, qual) in records {
-            masking.apply(&mut seq);
+        for (record, _) in &records {
+            seq.clear();
+            seq.extend_from_slice(record.seq());
+            masking.apply(seq);
             writer
-                .write(&header, None, &seq, &qual)
+                .write(record.header(), None, seq, record.qual())
                 .expect("writing to memory");
         }
         writer.flush().expect("writing to memory");
@@ -179,16 +148,21 @@ fn main() {
         (bytes, error)
     };
     let threads = threads(&matches);
-    let workers = Workers::new(threads, || ());
-    workers.stream(threads, next, mask, |(bytes, error)| {
-        out.write_all(&bytes)
-            .unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
-        if let Some(message) = error {
-            // the reads before an error are written
-            out.flush().unwrap();
-            fail(&message);
-        }
-    });
+    let workers = Workers::new(threads, Vec::new);
+    workers.stream(
+        threads,
+        || records.chunk(CHUNK),
+        mask,
+        |(bytes, error)| {
+            out.write_all(&bytes)
+                .unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
+            if let Some(message) = error {
+                // the reads before an error are written
+                out.flush().unwrap();
+                fail(&message);
+            }
+        },
+    );
 
     out.flush()
         .unwrap_or_else(|e| fail(&format!("cannot write: {e}")));

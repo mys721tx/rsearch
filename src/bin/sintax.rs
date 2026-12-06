@@ -228,27 +228,13 @@ fn main() {
         None => Box::new(io::stdin()),
     };
     let mut reader = Reader::new(BufReader::new(fin));
-    let mut record = Record::new();
-    // a query with its place, or the error that ends the input. Nothing is
-    // read after an error, and the queries before it are written first
+    // the queries with their places, up to the error that ends the input.
+    // The queries before an error are written first
     let (mut queries, mut classified) = (0u64, 0u64);
-    let mut read = 0u64;
-    let mut failed = false;
-    let next = || -> Option<Result<(u64, String, Vec<u8>), String>> {
-        if failed {
-            return None;
-        }
-        let query = match reader.read(&mut record) {
-            Err(e) => Err(e.to_string()),
-            Ok(()) if record.is_empty() => return None,
-            Ok(()) => match checked_abundance(record.header()) {
-                Err(e) => Err(format!("{e} in read {}", record.header())),
-                Ok(_) => Ok((read, record.header().to_string(), record.seq().to_vec())),
-            },
-        };
-        read += 1;
-        failed = query.is_err();
-        Some(query)
+    let mut records = reader.with_abundance().enumerate();
+    let next = || {
+        let (place, query) = records.next()?;
+        Some(query.map(|(record, _)| (place as u64, record)))
     };
     let random_ties = matches.get_flag("random");
     let threads = threads(&matches);
@@ -256,11 +242,12 @@ fn main() {
     // each query's line, and whether it was classified; its random draws
     // depend only on the seed and its place
     let classify = |classifier: &mut Classifier,
-                    query: Result<(u64, String, Vec<u8>), String>|
+                    query: Result<(u64, Record), String>|
      -> Result<(Vec<u8>, bool), String> {
-        let (place, header, seq) = query?;
+        let (place, record) = query?;
+        let header = record.header();
         let mut rng = query_rng(seed, place);
-        let classification = classifier.classify(&seq, &mut rng);
+        let classification = classifier.classify(record.seq(), &mut rng);
         let fields = table_fields(&db, &classification, cutoff);
         let mut line = Vec::with_capacity(header.len() + fields.len() + 2);
         line.extend_from_slice(header.as_bytes());

@@ -11,7 +11,6 @@ use clap::{Arg, ArgAction, Command, value_parser};
 
 use rsearch::chimera::{Options, Status, Uchime, Verdict};
 use rsearch::fastx::{Reader, Record};
-use rsearch::label::checked_abundance;
 use rsearch::search::{Database, read_database};
 use rsearch::threads::{Workers, threads, threads_args};
 use rsearch::writer::Writer;
@@ -46,15 +45,6 @@ fn above(low: f64, inclusive: bool) -> impl Fn(&str) -> Result<f64, String> + Cl
             if inclusive { "of at least" } else { "above" }
         )),
     }
-}
-
-/// A record of the input.
-struct Query {
-    header: String,
-    seq: Vec<u8>,
-    qual: Vec<u8>,
-    size: i64,
-    fastq: bool,
 }
 
 fn main() {
@@ -211,39 +201,21 @@ fn main() {
         None => Box::new(io::stdin()),
     };
     let mut reader = Reader::new(BufReader::new(fin));
-    let mut record = Record::new();
-    // a query, or the error that ends the input
-    let mut next = |record: &mut Record| -> Option<Result<Query, String>> {
-        if let Err(e) = reader.read(record) {
-            return Some(Err(e.to_string()));
-        }
-        if record.is_empty() {
-            return None;
-        }
-        let header = record.header();
-        Some(match checked_abundance(header) {
-            Err(e) => Err(format!("{e} in read {header}")),
-            Ok(size) => Ok(Query {
-                header: header.to_string(),
-                seq: record.seq().to_vec(),
-                qual: record.qual().to_vec(),
-                size: size as i64,
-                fastq: record.is_fastq(),
-            }),
-        })
-    };
+    // the queries with their abundances, up to the error that ends the
+    // input
+    let mut queries = reader.with_abundance();
 
     let mut writers: Option<[Writer<Box<dyn Write>>; 3]> = None;
     let written = |r: io::Result<()>| r.unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
     // writes a query where its verdict sends it
-    let mut emit = |query: &Query, verdict: &Verdict| {
+    let mut emit = |query: &Record, verdict: &Verdict| {
         if let Some(t) = &mut table {
             written(t.write_all(verdict.table.as_bytes()));
         }
         if let (Some(a), Some(text)) = (&mut alignments, &verdict.alignment) {
             written(a.write_all(text.as_bytes()));
         }
-        let fastq = query.fastq;
+        let fastq = query.is_fastq();
         let ws = writers.get_or_insert_with(|| {
             let sink = || -> Box<dyn Write> { Box::new(io::sink()) };
             [
@@ -257,7 +229,7 @@ fn main() {
             Status::Suspicious => &mut ws[2],
             _ => &mut ws[0],
         };
-        written(w.write(&query.header, None, &query.seq, &query.qual));
+        written(w.write(query.header(), None, query.seq(), query.qual()));
     };
 
     match db_path {
@@ -268,43 +240,36 @@ fn main() {
             let db = read_database(path, 8, &mut |w| warn(w)).unwrap_or_else(|e| fail(&e));
             let threads = threads(&matches);
             let workers = Workers::new(threads, || Uchime::new(&db, options));
-            let mut failed = false;
-            let read = || -> Option<Result<Query, String>> {
-                if failed {
-                    return None;
-                }
-                let query = next(&mut record)?;
-                failed = query.is_err();
-                Some(query)
-            };
             let judge = |uchime: &mut Uchime,
-                         query: Result<Query, String>|
-             -> Result<(Query, Verdict), String> {
-                let query = query?;
-                let verdict = uchime.evaluate(&db, &query.header, query.size, &query.seq);
+                         query: Result<(Record, u64), String>|
+             -> Result<(Record, Verdict), String> {
+                let (query, size) = query?;
+                let verdict = uchime.evaluate(&db, query.header(), size as i64, query.seq());
                 Ok((query, verdict))
             };
-            workers.stream(16 * threads, read, judge, |judged| match judged {
-                Ok((query, verdict)) => emit(&query, &verdict),
-                Err(message) => fail(&message),
-            });
+            workers.stream(
+                16 * threads,
+                || queries.next(),
+                judge,
+                |judged| match judged {
+                    Ok((query, verdict)) => emit(&query, &verdict),
+                    Err(message) => fail(&message),
+                },
+            );
         }
         // de novo, the input is the database, read whole, and grows with
         // the non-chimeras, one query after another
         None => {
-            let mut all = Vec::new();
-            while let Some(q) = next(&mut record) {
-                all.push(q.unwrap_or_else(|e| fail(&e)));
-            }
+            let all: Vec<(Record, u64)> = queries.map(|q| q.unwrap_or_else(|e| fail(&e))).collect();
             let mut db = Database::growing(
-                all.iter().map(|q| q.header.clone()).collect(),
-                all.iter().map(|q| q.seq.clone()).collect(),
-                all.iter().map(|q| q.size).collect(),
+                all.iter().map(|(q, _)| q.header().to_string()).collect(),
+                all.iter().map(|(q, _)| q.seq().to_vec()).collect(),
+                all.iter().map(|&(_, size)| size as i64).collect(),
                 8,
             );
             let mut uchime = Uchime::new(&db, options);
-            for (seqno, query) in all.iter().enumerate() {
-                let verdict = uchime.evaluate(&db, &query.header, query.size, &query.seq);
+            for (seqno, (query, size)) in all.iter().enumerate() {
+                let verdict = uchime.evaluate(&db, query.header(), *size as i64, query.seq());
                 emit(query, &verdict);
                 // the non-chimeras become parents
                 if verdict.status < Status::Suspicious {

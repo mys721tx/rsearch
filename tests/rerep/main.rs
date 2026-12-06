@@ -2,10 +2,10 @@
 //!
 //! Expected outputs are those of `vsearch --rereplicate --notrunclabels
 //! --fasta_width 0 --sizeout` on the same input. Each read is written as
-//! many times as its abundance (`;size=`), each copy with an abundance of
-//! 1. `--no-sizeout` is vsearch without `--sizeout`, which removes the
-//! abundance. vsearch reads only FASTA; FASTQ copies keep their scores, and
-//! are checked by writing them as FASTA with conv.
+//! many times as its abundance (`;size=`), each copy with an abundance
+//! of 1. `--no-sizeout` is vsearch without `--sizeout`, which removes
+//! the abundance. vsearch reads only FASTA; FASTQ copies keep their
+//! scores, and are checked by writing them as FASTA with conv.
 
 use std::io::Write;
 use std::path::PathBuf;

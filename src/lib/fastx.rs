@@ -22,6 +22,7 @@
 
 use std::io::{self, BufRead};
 
+use crate::label::checked_abundance;
 use crate::simd::Level;
 
 /// The format of a sequence file.
@@ -842,6 +843,79 @@ impl<R: BufRead> Reader<R> {
     pub fn records(self) -> Records<R> {
         Records { reader: self }
     }
+
+    /// returns an iterator over the records with their abundances, which
+    /// vsearch checks in every read. An error in reading, or in an
+    /// abundance, ends it. The error of an abundance names the read.
+    pub fn with_abundance(&mut self) -> WithAbundance<'_, R> {
+        WithAbundance {
+            reader: self,
+            record: Record::new(),
+            failed: false,
+        }
+    }
+}
+
+/// Records with their abundances, and the error that ends the input after
+/// them, if any.
+pub struct Chunk {
+    pub records: Vec<(Record, u64)>,
+    pub error: Option<String>,
+}
+
+/// An iterator over records and their abundances, up to the first error.
+pub struct WithAbundance<'a, R> {
+    reader: &'a mut Reader<R>,
+    /// The record read into, whose buffers have grown to fit the longest
+    /// so far. Each record is a copy of it, allocated at its size.
+    record: Record,
+    failed: bool,
+}
+
+impl<R: BufRead> WithAbundance<'_, R> {
+    /// returns the next `n` records with their abundances, fewer at the
+    /// end, and the error that ends the input after them. It returns
+    /// `None` once the input is done.
+    pub fn chunk(&mut self, n: usize) -> Option<Chunk> {
+        let mut records = Vec::with_capacity(n);
+        while records.len() < n {
+            match self.next() {
+                None => break,
+                Some(Ok(record)) => records.push(record),
+                Some(Err(message)) => {
+                    return Some(Chunk {
+                        records,
+                        error: Some(message),
+                    });
+                }
+            }
+        }
+        (!records.is_empty()).then_some(Chunk {
+            records,
+            error: None,
+        })
+    }
+}
+
+impl<R: BufRead> Iterator for WithAbundance<'_, R> {
+    type Item = Result<(Record, u64), String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        let record = &mut self.record;
+        let item = match self.reader.read(record) {
+            Err(e) => Err(e.to_string()),
+            Ok(()) if record.is_empty() => return None,
+            Ok(()) => match checked_abundance(record.header()) {
+                Err(e) => Err(format!("{e} in read {}", record.header())),
+                Ok(size) => Ok((record.clone(), size)),
+            },
+        };
+        self.failed = item.is_err();
+        Some(item)
+    }
 }
 
 /// An iterator over FASTA or FASTQ records.
@@ -1084,5 +1158,75 @@ mod test {
         assert!(read(b"@a\nAC\n+\nIII\n").is_err());
         assert!(read(b"@\xff\nA\n+\nI\n").is_err());
         assert!(read(b">\xff\nA\n").is_err());
+    }
+
+    fn with_abundance(input: &[u8]) -> Vec<Result<(String, u64), String>> {
+        let mut reader = Reader::new(input);
+        reader
+            .with_abundance()
+            .map(|r| r.map(|(record, size)| (record.header().to_string(), size)))
+            .collect()
+    }
+
+    #[test]
+    fn test_with_abundance() {
+        assert_eq!(
+            with_abundance(b">a;size=3\nAC\n>b\nGT\n"),
+            [Ok(("a;size=3".to_string(), 3)), Ok(("b".to_string(), 1))]
+        );
+        assert!(with_abundance(b"").is_empty());
+        // an abundance error names the read, and nothing is read after it
+        assert_eq!(
+            with_abundance(b">a\nAC\n>b;size=0\nAC\n>c\nAC\n"),
+            [
+                Ok(("a".to_string(), 1)),
+                Err("invalid (zero) abundance annotation in read b;size=0".to_string()),
+            ]
+        );
+        // and so does an error in reading
+        let input = b"@a\nAC\n+\nII\n@b\nAC\n+\nI\n@c\nA\n+\nI\n";
+        let read_error = read(input).unwrap_err().to_string();
+        assert_eq!(
+            with_abundance(input),
+            [Ok(("a".to_string(), 1)), Err(read_error)]
+        );
+    }
+
+    fn chunks(input: &[u8], n: usize) -> Vec<(Vec<String>, Option<String>)> {
+        let mut reader = Reader::new(input);
+        let mut records = reader.with_abundance();
+        std::iter::from_fn(|| records.chunk(n))
+            .map(|Chunk { records, error }| {
+                let headers = records.iter().map(|(r, _)| r.header().to_string());
+                (headers.collect(), error)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_chunk() {
+        let headers = |hs: &[&str]| hs.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        assert!(chunks(b"", 2).is_empty());
+        assert_eq!(
+            chunks(b">a\nA\n>b\nA\n>c\nA\n>d\nA\n>e\nA\n", 2),
+            [
+                (headers(&["a", "b"]), None),
+                (headers(&["c", "d"]), None),
+                (headers(&["e"]), None),
+            ]
+        );
+        // an error ends the chunk after the records before it, even none
+        let error = "invalid (zero) abundance annotation in read c;size=0".to_string();
+        assert_eq!(
+            chunks(b">a\nA\n>b\nA\n>c;size=0\nA\n>d\nA\n", 2),
+            [
+                (headers(&["a", "b"]), None),
+                (headers(&[]), Some(error.clone()))
+            ]
+        );
+        assert_eq!(
+            chunks(b">a\nA\n>b\nA\n>c;size=0\nA\n>d\nA\n", 3),
+            [(headers(&["a", "b"]), Some(error))]
+        );
     }
 }

@@ -48,7 +48,10 @@ fn bench_binary(c: &mut Criterion) {
     ];
     let counts = data::thread_counts();
     let most = counts.iter().max().unwrap().to_string();
-    let cases: [(&str, Vec<&str>, Vec<&str>, Vec<usize>); 2] = [
+    // a case's name, rsearch's arguments, vsearch's arguments, and thread
+    // counts
+    type Case<'a> = (&'a str, Vec<&'a str>, Vec<&'a str>, Vec<usize>);
+    let cases: [Case; 2] = [
         (
             "denovo",
             vec!["-i", &sorted],

@@ -524,9 +524,9 @@ impl Searcher {
     }
 
     /// accepts the hits that pass the criteria only by UNOISE's rule, as
-    /// vsearch --cluster_unoise. A target must be at most one in 2^(alpha d
-    /// + 1) as abundant as the query, for d mismatches, or have no
-    /// mismatches. The others are weak.
+    /// vsearch --cluster_unoise. A target must be at most one in
+    /// 2^(alpha d + 1) as abundant as the query, for d mismatches, or have
+    /// no mismatches. The others are weak.
     pub fn set_unoise(&mut self, alpha: f64) {
         self.unoise_alpha = Some(alpha);
     }

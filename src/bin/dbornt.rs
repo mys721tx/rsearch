@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use clap::{Arg, Command, value_parser};
 
 use rsearch::cluster::reverse_complement_keeping_case;
-use rsearch::fastx::{Format, Reader, Record};
+use rsearch::fastx::{Chunk, Format, Reader, Record};
 use rsearch::label::checked_abundance;
 use rsearch::orient::{Orienter, Strand};
 use rsearch::threads::{Workers, threads, threads_args};
@@ -155,10 +155,6 @@ fn report(forward: u64, reverse: u64, not_oriented: u64) -> String {
 /// The queries a worker orients at once.
 const CHUNK: usize = 1000;
 
-/// A chunk of queries (header, sequence, scores), and the error that ends
-/// the input after them, if any.
-type Chunk = (Vec<(String, Vec<u8>, Vec<u8>)>, Option<String>);
-
 /// What a worker made of a chunk: the bytes of the oriented records, of those
 /// not oriented, and of the table; the queries found forward, reverse, and on
 /// neither strand; and the error after them.
@@ -271,45 +267,17 @@ fn main() {
     };
 
     // the queries in chunks, up to an error; nothing is read after it
-    let mut failed = false;
-    let next = || -> Option<Chunk> {
-        if failed {
-            return None;
-        }
-        let mut queries = Vec::with_capacity(CHUNK);
-        let mut record = Record::new();
-        while queries.len() < CHUNK {
-            let error = match reader.read(&mut record) {
-                Err(e) => Some(e.to_string()),
-                Ok(()) if record.is_empty() => {
-                    failed = true;
-                    break;
-                }
-                Ok(()) => checked_abundance(record.header())
-                    .err()
-                    .map(|e| format!("{e} in read {}", record.header())),
-            };
-            if error.is_some() {
-                failed = true;
-                return Some((queries, error));
-            }
-            queries.push((
-                record.header().to_string(),
-                record.seq().to_vec(),
-                record.qual().to_vec(),
-            ));
-        }
-        (!queries.is_empty()).then_some((queries, None))
-    };
+    let mut queries = reader.with_abundance();
     // each chunk oriented and written out by a worker, as bytes
-    let orient = |orienter: &mut Orienter, (queries, error): Chunk| -> Oriented {
+    let orient = |orienter: &mut Orienter, Chunk { records, error }: Chunk| -> Oriented {
         let (mut oriented, mut not_oriented, mut table) = (Vec::new(), Vec::new(), Vec::new());
         let mut counts = [0u64; 3];
         {
             let mut oriented = Writer::new(&mut oriented, !is_fastq, 0);
             let mut not_oriented = Writer::new(&mut not_oriented, !is_fastq, 0);
             let (mut rc, mut rev_qual) = (Vec::new(), Vec::new());
-            for (header, seq, qual) in &queries {
+            for (record, _) in &records {
+                let (header, seq, qual) = (record.header(), record.seq(), record.qual());
                 let (strand, votes_fwd, votes_rev) = orienter.orient(seq);
                 match strand {
                     Strand::Forward => {
@@ -356,27 +324,32 @@ fn main() {
     let threads = threads(&matches);
     let workers = Workers::new(threads, || orienter.clone());
     let (mut forward, mut reverse, mut undetermined) = (0u64, 0u64, 0u64);
-    workers.stream(threads, next, orient, |chunk| {
-        let written = oriented
-            .write_all(&chunk.oriented)
-            .and_then(|()| match &mut not_oriented {
-                Some(w) => w.write_all(&chunk.not_oriented),
-                None => Ok(()),
-            })
-            .and_then(|()| match &mut table {
-                Some(t) => t.write_all(&chunk.table),
-                None => Ok(()),
-            });
-        written.unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
-        forward += chunk.counts[0];
-        reverse += chunk.counts[1];
-        undetermined += chunk.counts[2];
-        if let Some(message) = chunk.error {
-            // the queries before an error are written
-            let _ = flush_all(&mut oriented, &mut not_oriented, &mut table);
-            fail(&message);
-        }
-    });
+    workers.stream(
+        threads,
+        || queries.chunk(CHUNK),
+        orient,
+        |chunk| {
+            let written = oriented
+                .write_all(&chunk.oriented)
+                .and_then(|()| match &mut not_oriented {
+                    Some(w) => w.write_all(&chunk.not_oriented),
+                    None => Ok(()),
+                })
+                .and_then(|()| match &mut table {
+                    Some(t) => t.write_all(&chunk.table),
+                    None => Ok(()),
+                });
+            written.unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
+            forward += chunk.counts[0];
+            reverse += chunk.counts[1];
+            undetermined += chunk.counts[2];
+            if let Some(message) = chunk.error {
+                // the queries before an error are written
+                let _ = flush_all(&mut oriented, &mut not_oriented, &mut table);
+                fail(&message);
+            }
+        },
+    );
     flush_all(&mut oriented, &mut not_oriented, &mut table)
         .unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
     if let Some(warning) = reader.stripped_warning() {

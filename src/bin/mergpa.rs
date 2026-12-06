@@ -26,6 +26,14 @@ enum Outcome {
     NotMerged(Reason, (Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>)),
 }
 
+/// A chunk of pairs with each pair's outcome, up to the first pair whose
+/// scores are out of range, and that error.
+struct Batch {
+    pairs: Vec<(Record, Record)>,
+    outcomes: Vec<Outcome>,
+    error: Option<String>,
+}
+
 /// prints a warning, which may hold bytes that are not UTF-8.
 fn warn(message: &[u8]) {
     let mut stderr = io::stderr().lock();
@@ -379,19 +387,21 @@ fn main() {
     };
     let threads = threads(&matches);
     let workers = Workers::new(threads, || Merger::new(settings));
-    // each pair's outcome, up to the first pair whose scores are out of
-    // range, and that error
     let merge = |merger: &mut Merger,
                  chunk: Result<Vec<(Record, Record)>, String>|
-     -> Result<(Vec<(Record, Record)>, Vec<Outcome>, Option<String>), String> {
-        let chunk = chunk?;
-        let mut outcomes = Vec::with_capacity(chunk.len());
-        for (record, mate) in &chunk {
+     -> Result<Batch, String> {
+        let pairs = chunk?;
+        let mut outcomes = Vec::with_capacity(pairs.len());
+        for (record, mate) in &pairs {
             let outcome =
                 match merger.merge((record.seq(), record.qual()), (mate.seq(), mate.qual())) {
                     Err(e) => {
                         let message = format!("{e} in read {}", record.id());
-                        return Ok((chunk, outcomes, Some(message)));
+                        return Ok(Batch {
+                            pairs,
+                            outcomes,
+                            error: Some(message),
+                        });
                     }
                     Ok(None) => Outcome::Merged(merger.merged().clone()),
                     Ok(Some(reason)) => {
@@ -401,11 +411,19 @@ fn main() {
                 };
             outcomes.push(outcome);
         }
-        Ok((chunk, outcomes, None))
+        Ok(Batch {
+            pairs,
+            outcomes,
+            error: None,
+        })
     };
-    workers.stream(threads, next, merge, |merged| {
-        let (chunk, outcomes, error) = merged.unwrap_or_else(|message| fail(&message));
-        for ((record, mate), outcome) in chunk.iter().zip(&outcomes) {
+    workers.stream(threads, next, merge, |batch| {
+        let Batch {
+            pairs,
+            outcomes,
+            error,
+        } = batch.unwrap_or_else(|message| fail(&message));
+        for ((record, mate), outcome) in pairs.iter().zip(&outcomes) {
             report.pairs += 1;
             report.read_lengths += (record.seq().len() + mate.seq().len()) as f64;
             match outcome {
