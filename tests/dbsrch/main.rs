@@ -1141,6 +1141,48 @@ N	*	*	*	.	*	*	*	q11	*
     );
 }
 
+/// words of 15 residues. Their index takes about 20 GiB, and vsearch's
+/// takes about 16 GiB. A CI runner has less. Run it with `--ignored`.
+#[test]
+#[ignore = "needs about 20 GiB of memory"]
+fn takes_the_longest_word_length() {
+    let i = inputs();
+    assert_eq!(
+        dbsrch(
+            "w15",
+            &["--id", "0.9", "--word-len", "15", "--maxaccepts", "3"],
+            &i.q,
+            &i.db
+        ),
+        r##"H	0	150	100.0	+	0	0	=	q0	t0;size=4
+H	11	150	100.0	+	0	0	=	q0	t11
+H	1	150	98.7	+	0	0	144MD5M	q0	t1
+H	0	151	97.4	+	0	0	29MD9MD85MI26M	q1;size=3	t0;size=4
+H	11	151	97.4	+	0	0	29MD9MD85MI26M	q1;size=3	t11
+H	2	151	92.2	+	0	0	117MI8MI26M	q1;size=3	t2
+N	*	*	*	.	*	*	*	q2	*
+N	*	*	*	.	*	*	*	q3	*
+N	*	*	*	.	*	*	*	q4	*
+H	1	15	100.0	+	0	0	30I15M104I	q5	t1
+H	4	15	100.0	+	0	0	30I15M102I	q5	t4
+H	5	15	100.0	+	0	0	10I15M85I	q5	t5
+H	0	152	96.1	+	0	0	27MI14MD25MD56MD27M	q6	t0;size=4
+H	11	152	96.1	+	0	0	27MI14MD25MD56MD27M	q6	t11
+H	12	152	95.4	+	0	0	27MI14MD82MD27M	q6	t12
+H	0	150	100.0	+	0	0	=	q7	t0;size=4
+H	11	150	100.0	+	0	0	=	q7	t11
+H	1	150	98.7	+	0	0	144MD5M	q7	t1
+N	*	*	*	.	*	*	*	q8	*
+H	11	147	91.5	+	0	0	32MI12M2I14MD42M2I14MD10MI15MD5M	q9	t11
+H	0	147	90.8	+	0	0	32MI12M2I14MD42M2I14MD10MI15MD5M	q9	t0;size=4
+H	0	151	99.3	+	0	0	70MD80M	t0;size=4	t0;size=4
+H	11	151	99.3	+	0	0	70MD80M	t0;size=4	t11
+H	1	151	98.0	+	0	0	70MD74MD5M	t0;size=4	t1
+N	*	*	*	.	*	*	*	q11	*
+"##
+    );
+}
+
 /// shorter words make more candidates; few words a query or target lower
 /// the words to share
 #[test]
@@ -1213,40 +1255,6 @@ H	0	147	90.8	+	0	0	32MI12M2I14MD42M2I14MD10MI15MD5M	q9	t0;size=4
 H	0	151	99.3	+	0	0	70MD80M	t0;size=4	t0;size=4
 H	11	151	99.3	+	0	0	70MD80M	t0;size=4	t11
 H	15	151	98.0	+	0	0	I40MI66MI45M	t0;size=4	t15
-N	*	*	*	.	*	*	*	q11	*
-"##
-    );
-    assert_eq!(
-        dbsrch(
-            "w15",
-            &["--id", "0.9", "--word-len", "15", "--maxaccepts", "3"],
-            &i.q,
-            &i.db
-        ),
-        r##"H	0	150	100.0	+	0	0	=	q0	t0;size=4
-H	11	150	100.0	+	0	0	=	q0	t11
-H	1	150	98.7	+	0	0	144MD5M	q0	t1
-H	0	151	97.4	+	0	0	29MD9MD85MI26M	q1;size=3	t0;size=4
-H	11	151	97.4	+	0	0	29MD9MD85MI26M	q1;size=3	t11
-H	2	151	92.2	+	0	0	117MI8MI26M	q1;size=3	t2
-N	*	*	*	.	*	*	*	q2	*
-N	*	*	*	.	*	*	*	q3	*
-N	*	*	*	.	*	*	*	q4	*
-H	1	15	100.0	+	0	0	30I15M104I	q5	t1
-H	4	15	100.0	+	0	0	30I15M102I	q5	t4
-H	5	15	100.0	+	0	0	10I15M85I	q5	t5
-H	0	152	96.1	+	0	0	27MI14MD25MD56MD27M	q6	t0;size=4
-H	11	152	96.1	+	0	0	27MI14MD25MD56MD27M	q6	t11
-H	12	152	95.4	+	0	0	27MI14MD82MD27M	q6	t12
-H	0	150	100.0	+	0	0	=	q7	t0;size=4
-H	11	150	100.0	+	0	0	=	q7	t11
-H	1	150	98.7	+	0	0	144MD5M	q7	t1
-N	*	*	*	.	*	*	*	q8	*
-H	11	147	91.5	+	0	0	32MI12M2I14MD42M2I14MD10MI15MD5M	q9	t11
-H	0	147	90.8	+	0	0	32MI12M2I14MD42M2I14MD10MI15MD5M	q9	t0;size=4
-H	0	151	99.3	+	0	0	70MD80M	t0;size=4	t0;size=4
-H	11	151	99.3	+	0	0	70MD80M	t0;size=4	t11
-H	1	151	98.0	+	0	0	70MD74MD5M	t0;size=4	t1
 N	*	*	*	.	*	*	*	q11	*
 "##
     );

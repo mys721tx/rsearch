@@ -34,6 +34,14 @@ every example in the pages gives the output shown:
 cargo test
 ```
 
+One test needs about 20 GiB of memory and is left out by default. It
+searches with words of 15 residues. No word length is longer. Run the test
+on a machine with the memory:
+
+```bash
+cargo test --test dbsrch -- --ignored
+```
+
 ## Shared function
 
 - **Input and output.** `-i`/`--in` reads a file, standard input by default;
