@@ -6,12 +6,12 @@ description = "Compares rsearch with vsearch: translates vsearch command lines i
 publish = false
 
 [dependencies]
-clap = "4.6.8"
-libc = "0.2"
-serde_json = "1.0.154"
+clap = "=4.6.10"
+libc = "=0.2.192"
+serde_json = "=1.0.158"
 
 [dev-dependencies]
-criterion = "0.8.2"
+criterion = "=0.8.2"
 
 [[bench]]
 name = "allpr"

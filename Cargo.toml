@@ -8,19 +8,19 @@ edition = "2024"
 authors = ["Yishen Miao <mys721tx@gmail.com>"]
 
 [dependencies]
-bio = "4.2.2"
-clap = "4.6.8"
-md-5 = "0.11.0"
-mimalloc = "3.7.3"
-rayon = "1.12.0"
-sha1 = "0.11.0"
+bio = "=4.2.2"
+clap = "=4.6.10"
+md-5 = "=0.11.0"
+mimalloc = "=3.7.3"
+rayon = "=1.12.0"
+sha1 = "=0.11.0"
 
 [lib]
 name = "rsearch"
 path = "src/lib/lib.rs"
 
 [dev-dependencies]
-criterion = "0.8.2"
+criterion = "=0.8.2"
 
 [[bench]]
 name = "conv"
