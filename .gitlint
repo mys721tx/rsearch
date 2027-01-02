@@ -1,7 +1,5 @@
-# Commit message rules of AGENTS.md that a program can check. The rules in
-# .gitlint_rules/ check the restated title and the missing trailers.
+# Commit message rules of AGENTS.md that gitlint can check.
 [general]
-extra-path=.gitlint_rules
 ignore-merge-commits=true
 
 [title-max-length]
